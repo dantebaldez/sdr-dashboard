@@ -13,6 +13,7 @@ interface LeadListProps {
   onTipoContatoChange?: (id: string, tipoContato: TipoContato) => void;
   onTipoAtendimentoChange?: (id: string, tipoAtendimento: TipoAtendimento) => void;
   onMotivoPerdasChange?: (id: string, motivo: MotivoPerdas) => void;
+  onCadenciaNoRespondidaChange?: (id: string, semCadencia: boolean) => void;
   onTelefoneChange?: (id: string, telefone: string) => { sucesso: boolean; erro?: string } | Promise<{ sucesso: boolean; erro?: string }>;
   onDeleteLead?: (id: string) => void;
   onNotaChange?: (id: string, nota: string) => void;
@@ -55,6 +56,7 @@ export function LeadList({
   onTipoContatoChange,
   onTipoAtendimentoChange,
   onMotivoPerdasChange,
+  onCadenciaNoRespondidaChange,
   onTelefoneChange,
   onDeleteLead,
   onNotaChange,
@@ -222,6 +224,25 @@ export function LeadList({
                         )
                       )}
 
+                      {lead.tipoContato === 'Follow-up' && (
+                        onCadenciaNoRespondidaChange && editavel ? (
+                          <label className="checkbox-label">
+                            <input
+                              type="checkbox"
+                              checked={lead.semCadencia}
+                              onChange={(event) =>
+                                onCadenciaNoRespondidaChange(lead.id, event.target.checked)
+                              }
+                            />
+                            Não respondeu à cadência
+                          </label>
+                        ) : (
+                          lead.semCadencia ? (
+                            <span className="detalhe-tag">Não respondeu à cadência</span>
+                          ) : null
+                        )
+                      )}
+
                       {precisaTipoAtendimento && (
                         onTipoAtendimentoChange && editavel ? (
                           <select
@@ -258,7 +279,7 @@ export function LeadList({
                         )
                       )}
 
-                      {!precisaTipo && !precisaTipoAtendimento && !precisaMotivo && '—'}
+                      {!precisaTipo && !precisaTipoAtendimento && !precisaMotivo && !lead.semCadencia && '—'}
                     </div>
                   </div>
 

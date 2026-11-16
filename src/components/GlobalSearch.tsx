@@ -13,6 +13,7 @@ interface GlobalSearchProps {
   onTipoContatoChange: (id: string, tipoContato: TipoContato) => void;
   onTipoAtendimentoChange: (id: string, tipoAtendimento: TipoAtendimento) => void;
   onMotivoPerdasChange: (id: string, motivo: MotivoPerdas) => void;
+  onCadenciaNoRespondidaChange: (id: string, semCadencia: boolean) => void;
   onTelefoneChange: (id: string, telefone: string) => { sucesso: boolean; erro?: string } | Promise<{ sucesso: boolean; erro?: string }>;
   onDeleteLead: (id: string) => void;
   onNotaChange: (id: string, nota: string) => void;
@@ -32,6 +33,7 @@ export function GlobalSearch({
   onTipoContatoChange,
   onTipoAtendimentoChange,
   onMotivoPerdasChange,
+  onCadenciaNoRespondidaChange,
   onTelefoneChange,
   onDeleteLead,
   onNotaChange,
@@ -84,6 +86,7 @@ export function GlobalSearch({
             onTipoContatoChange={onTipoContatoChange}
             onTipoAtendimentoChange={onTipoAtendimentoChange}
             onMotivoPerdasChange={onMotivoPerdasChange}
+            onCadenciaNoRespondidaChange={onCadenciaNoRespondidaChange}
             onTelefoneChange={onTelefoneChange}
             onDeleteLead={onDeleteLead}
             onNotaChange={onNotaChange}

@@ -14,6 +14,7 @@ export interface Lead {
   tipoContato: TipoContato | null;
   tipoAtendimento: TipoAtendimento | null;
   motivoPerda: MotivoPerdas | null;
+  semCadencia: boolean;
   nota: string;
   criadoEm: string;
 }

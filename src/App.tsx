@@ -83,8 +83,9 @@ function App() {
     localStorage.setItem(TEMA_KEY, tema);
   }, [tema]);
 
-  const semanasOrdenadas = [...semanas].sort((a, b) => a.inicio > b.inicio ? 1 : -1);
-  const semanaAtiva = semanasOrdenadas.find((s) => s.fim === null) ?? semanasOrdenadas[semanasOrdenadas.length - 1];
+  const semanasOrdenadas = [...semanas].sort((a, b) => (a.inicio > b.inicio ? 1 : -1));
+  const semanaAtiva =
+    semanasOrdenadas.find((s) => s.fim === null) ?? semanasOrdenadas[semanasOrdenadas.length - 1];
 
   useEffect(() => {
     if (semanaAtiva && !semanaSelecionadaId) {
@@ -113,7 +114,7 @@ function App() {
   const semanaSelecionada = semanas.find((s) => s.id === semanaSelecionadaId) ?? semanaAtiva;
   const visualizandoSemanaAtual = semanaSelecionada.id === semanaAtiva.id;
   const leadsDaSemana = filterLeadsBySemana(leads, semanaSelecionada);
-	const leadsDaSemanaAtiva = filterLeadsBySemana(leads, semanaAtiva);
+  const leadsDaSemanaAtiva = filterLeadsBySemana(leads, semanaAtiva);
 
   async function handleAddLead(lead: Lead) {
     await salvarLead(lead);
@@ -155,26 +156,37 @@ function App() {
     await atualizarLead({ ...lead, motivoPerda });
   }
 
-  async function handleTelefoneChange(id: string, novoTelefone: string): Promise<{ sucesso: boolean; erro?: string }> {
-  if (!telefoneValido(novoTelefone)) {
-    return { sucesso: false, erro: 'Digite o DDD e o número. Ex: 61 99999-9999' };
+  async function handleCadenciaNoRespondidaChange(id: string, semCadencia: boolean) {
+    const lead = leads.find((item) => item.id === id);
+    if (!lead) return;
+
+    await atualizarLead({ ...lead, semCadencia });
   }
 
-  const telefoneNormalizado = normalizeTelefone(novoTelefone);
+  async function handleTelefoneChange(
+    id: string,
+    novoTelefone: string
+  ): Promise<{ sucesso: boolean; erro?: string }> {
+    if (!telefoneValido(novoTelefone)) {
+      return { sucesso: false, erro: 'Digite o DDD e o número. Ex: 61 99999-9999' };
+    }
 
-  const duplicado = leadsDaSemanaAtiva.some(
-    (lead) => lead.id !== id && normalizeTelefone(lead.telefone) === telefoneNormalizado
-  );
-  if (duplicado) {
-    return { sucesso: false, erro: 'Esse número já está cadastrado nesta semana.' };
+    const telefoneNormalizado = normalizeTelefone(novoTelefone);
+
+    const duplicado = leadsDaSemanaAtiva.some(
+      (lead) => lead.id !== id && normalizeTelefone(lead.telefone) === telefoneNormalizado
+    );
+
+    if (duplicado) {
+      return { sucesso: false, erro: 'Esse número já está cadastrado nesta semana.' };
+    }
+
+    const lead = leads.find((item) => item.id === id);
+    if (!lead) return { sucesso: false };
+
+    await atualizarLead({ ...lead, telefone: telefoneNormalizado });
+    return { sucesso: true };
   }
-
-  const lead = leads.find((item) => item.id === id);
-  if (!lead) return { sucesso: false };
-
-  await atualizarLead({ ...lead, telefone: telefoneNormalizado });
-  return { sucesso: true };
-}
 
   async function handleDeleteLead(id: string) {
     await deletarLead(id);
@@ -186,7 +198,11 @@ function App() {
     await atualizarLead({ ...lead, nota });
   }
 
-  async function handleDefinirMetas(metas: { metaLeads: number; metaReunioes: number; metaPropostas: number }) {
+  async function handleDefinirMetas(metas: {
+    metaLeads: number;
+    metaReunioes: number;
+    metaPropostas: number;
+  }) {
     if (semanaAtiva.metaLeads !== null) return;
     await atualizarSemana({ ...semanaAtiva, ...metas });
   }
@@ -202,8 +218,15 @@ function App() {
 
     for (const item of importados) {
       const telefoneNormalizado = normalizeTelefone(item.telefone ?? '');
-      if (!telefoneNormalizado) { semTelefone += 1; continue; }
-      if (existentes.has(telefoneNormalizado)) { duplicados += 1; continue; }
+      if (!telefoneNormalizado) {
+        semTelefone += 1;
+        continue;
+      }
+      if (existentes.has(telefoneNormalizado)) {
+        duplicados += 1;
+        continue;
+      }
+
       novos.push({
         id: crypto.randomUUID(),
         telefone: telefoneNormalizado,
@@ -212,6 +235,7 @@ function App() {
         tipoContato: null,
         tipoAtendimento: null,
         motivoPerda: null,
+        semCadencia: false,
         nota: '',
         criadoEm: item.criadoEm,
       });
@@ -258,7 +282,7 @@ function App() {
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
             <button
               className="btn-secondary"
-              onClick={() => setTema((atual) => atual === 'claro' ? 'escuro' : 'claro')}
+              onClick={() => setTema((atual) => (atual === 'claro' ? 'escuro' : 'claro'))}
             >
               {tema === 'claro' ? '🌙 Modo escuro' : '☀️ Modo claro'}
             </button>
@@ -277,6 +301,7 @@ function App() {
         onTipoContatoChange={handleTipoContatoChange}
         onTipoAtendimentoChange={handleTipoAtendimentoChange}
         onMotivoPerdasChange={handleMotivoPerdasChange}
+        onCadenciaNoRespondidaChange={handleCadenciaNoRespondidaChange}
         onTelefoneChange={handleTelefoneChange}
         onDeleteLead={handleDeleteLead}
         onNotaChange={handleNotaChange}
@@ -315,7 +340,11 @@ function App() {
       )}
 
       {showReport && (
-        <ReportView leads={leadsDaSemana} semana={semanaSelecionada} onClose={() => setShowReport(false)} />
+        <ReportView
+          leads={leadsDaSemana}
+          semana={semanaSelecionada}
+          onClose={() => setShowReport(false)}
+        />
       )}
 
       <div className="dashboard-layout">
@@ -334,8 +363,13 @@ function App() {
                 onStatusChange={visualizandoSemanaAtual ? handleStatusChange : undefined}
                 onOrigemChange={visualizandoSemanaAtual ? handleOrigemChange : undefined}
                 onTipoContatoChange={visualizandoSemanaAtual ? handleTipoContatoChange : undefined}
-                onTipoAtendimentoChange={visualizandoSemanaAtual ? handleTipoAtendimentoChange : undefined}
+                onTipoAtendimentoChange={
+                  visualizandoSemanaAtual ? handleTipoAtendimentoChange : undefined
+                }
                 onMotivoPerdasChange={visualizandoSemanaAtual ? handleMotivoPerdasChange : undefined}
+                onCadenciaNoRespondidaChange={
+                  visualizandoSemanaAtual ? handleCadenciaNoRespondidaChange : undefined
+                }
                 onTelefoneChange={visualizandoSemanaAtual ? handleTelefoneChange : undefined}
                 onDeleteLead={visualizandoSemanaAtual ? handleDeleteLead : undefined}
                 onNotaChange={handleNotaChange}

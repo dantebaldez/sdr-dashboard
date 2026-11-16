@@ -12,6 +12,7 @@ function leadParaDB(lead: Lead) {
     tipo_contato: lead.tipoContato,
     tipo_atendimento: lead.tipoAtendimento,
     motivo_perda: lead.motivoPerda,
+    sem_cadencia: lead.semCadencia,
     nota: lead.nota,
     criado_em: lead.criadoEm,
   };
@@ -26,6 +27,7 @@ function leadDoDB(row: Record<string, unknown>): Lead {
     tipoContato: (row.tipo_contato ?? null) as Lead['tipoContato'],
     tipoAtendimento: (row.tipo_atendimento ?? null) as Lead['tipoAtendimento'],
     motivoPerda: (row.motivo_perda ?? null) as Lead['motivoPerda'],
+    semCadencia: (row.sem_cadencia ?? false) as boolean,
     nota: (row.nota ?? '') as string,
     criadoEm: row.criado_em as string,
   };

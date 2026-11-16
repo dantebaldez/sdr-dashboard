@@ -53,6 +53,7 @@ export function LeadForm({ existingLeads, onAddLead }: LeadFormProps) {
       tipoContato: followUp ? 'Follow-up' : 'Novo',
       tipoAtendimento: null,
       motivoPerda: null,
+      semCadencia: false,
       nota: '',
       criadoEm: new Date().toISOString(),
     });
