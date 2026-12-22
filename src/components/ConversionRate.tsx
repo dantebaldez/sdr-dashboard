@@ -1,28 +1,47 @@
+import type { FollowUp } from '../types/followUp';
 import type { Lead } from '../types/lead';
 
 interface ConversionRateProps {
   leads: Lead[];
+  followUps: FollowUp[];
 }
 
-export function ConversionRate({ leads }: ConversionRateProps) {
-  if (leads.length === 0) return null;
+export function ConversionRate({ leads, followUps }: ConversionRateProps) {
+  const followUpLeadIds = new Set(followUps.map((followUp) => followUp.leadId));
+  const leadsSemFollowUp = leads.filter((lead) => !followUpLeadIds.has(lead.id));
+  const totalRegistros = leads.length + followUps.length;
 
-  const agendados = leads.filter((lead) => lead.status === 'Atendimento marcado').length;
-  const propostas =leads.filter((lead) => lead.status === 'Proposta enviada').length;
+  if (totalRegistros === 0) return null;
 
-  const taxaAgendamento = Math.round((agendados / leads.length) * 100);
-  // const taxaFechamento = agendados > 0 ? Math.round((fechados / agendados) * 100) : 0;
+  const agendados =
+    leadsSemFollowUp.filter((lead) => lead.status === 'Atendimento marcado').length +
+    followUps.filter((followUp) => followUp.resultado === 'Atendimento marcado').length;
+
+  const propostas =
+    leadsSemFollowUp.filter(
+      (lead) => lead.status === 'Proposta enviada por WhatsApp'
+    ).length +
+    followUps.filter(
+      (followUp) => followUp.resultado === 'Proposta enviada por WhatsApp'
+    ).length;
+
+  const taxaAgendamento = Math.round((agendados / totalRegistros) * 100);
 
   return (
-    <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+    <div
+      style={{
+        display: 'flex',
+        gap: '1.5rem',
+        flexWrap: 'wrap',
+        marginTop: '0.75rem',
+      }}
+    >
       <p className="conversion-rate">
-        <strong>{taxaAgendamento}%</strong> dos leads viraram agendamento ({agendados} de {leads.length})
+        <strong>{taxaAgendamento}%</strong> dos registros comerciais viraram
+        atendimento ({agendados} de {totalRegistros})
       </p>
       <p className="conversion-rate">
-        <strong>{propostas}</strong> em negociação
-      </p>
-      <p className="conversion-rate">
-        {/* <strong>{taxaFechamento}%</strong> de fechamento sobre agendamentos ({fechados} de {agendados}) */}
+        <strong>{propostas}</strong> propostas enviadas por WhatsApp
       </p>
     </div>
   );

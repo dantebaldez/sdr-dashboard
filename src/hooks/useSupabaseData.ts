@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import type { FollowUp } from '../types/followUp';
 import type { Lead } from '../types/lead';
 import type { Semana } from '../types/semana';
 
@@ -9,10 +10,9 @@ function leadParaDB(lead: Lead) {
     telefone: lead.telefone,
     origem: lead.origem,
     status: lead.status,
-    tipo_contato: lead.tipoContato,
     tipo_atendimento: lead.tipoAtendimento,
     motivo_perda: lead.motivoPerda,
-    sem_cadencia: lead.semCadencia,
+    primeiro_contato_sem_resposta: lead.primeiroContatoSemResposta,
     nota: lead.nota,
     criado_em: lead.criadoEm,
   };
@@ -24,11 +24,33 @@ function leadDoDB(row: Record<string, unknown>): Lead {
     telefone: row.telefone as string,
     origem: (row.origem ?? null) as Lead['origem'],
     status: row.status as Lead['status'],
-    tipoContato: (row.tipo_contato ?? null) as Lead['tipoContato'],
     tipoAtendimento: (row.tipo_atendimento ?? null) as Lead['tipoAtendimento'],
     motivoPerda: (row.motivo_perda ?? null) as Lead['motivoPerda'],
-    semCadencia: (row.sem_cadencia ?? false) as boolean,
+    primeiroContatoSemResposta:
+      (row.primeiro_contato_sem_resposta ?? false) as boolean,
     nota: (row.nota ?? '') as string,
+    criadoEm: row.criado_em as string,
+  };
+}
+
+function followUpParaDB(followUp: FollowUp) {
+  return {
+    id: followUp.id,
+    lead_id: followUp.leadId,
+    resultado: followUp.resultado,
+    tipo_atendimento: followUp.tipoAtendimento,
+    motivo_perda: followUp.motivoPerda,
+    criado_em: followUp.criadoEm,
+  };
+}
+
+function followUpDoDB(row: Record<string, unknown>): FollowUp {
+  return {
+    id: row.id as string,
+    leadId: row.lead_id as string,
+    resultado: row.resultado as FollowUp['resultado'],
+    tipoAtendimento: (row.tipo_atendimento ?? null) as FollowUp['tipoAtendimento'],
+    motivoPerda: (row.motivo_perda ?? null) as FollowUp['motivoPerda'],
     criadoEm: row.criado_em as string,
   };
 }
@@ -55,66 +77,130 @@ function semanaDoDB(row: Record<string, unknown>): Semana {
   };
 }
 
+function mensagemDoErro(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = error.message;
+    if (typeof message === 'string') return message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function useSupabaseData() {
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [semanas, setSemanas] = useState<Semana[]>([]);
   const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
-    async function carregar() {
-      const [{ data: leadsData }, { data: semanasData }] = await Promise.all([
-        supabase.from('leads').select('*').order('criado_em', { ascending: false }),
-        supabase.from('semanas').select('*').order('inicio', { ascending: true }),
-      ]);
+    let ativo = true;
 
-      if (leadsData) setLeads(leadsData.map(leadDoDB));
-      if (semanasData) setSemanas(semanasData.map(semanaDoDB));
-      setCarregando(false);
+    async function carregar() {
+      try {
+        const [leadsResult, followUpsResult, semanasResult] = await Promise.all([
+          supabase.from('leads').select('*').order('criado_em', { ascending: false }),
+          supabase.from('lead_followups').select('*').order('criado_em', { ascending: false }),
+          supabase.from('semanas').select('*').order('inicio', { ascending: true }),
+        ]);
+
+        const erroConsulta =
+          leadsResult.error ?? followUpsResult.error ?? semanasResult.error;
+
+        if (erroConsulta) throw erroConsulta;
+        if (!ativo) return;
+
+        setLeads((leadsResult.data ?? []).map(leadDoDB));
+        setFollowUps((followUpsResult.data ?? []).map(followUpDoDB));
+        setSemanas((semanasResult.data ?? []).map(semanaDoDB));
+      } catch (error) {
+        if (ativo) {
+          setErro(mensagemDoErro(error));
+        }
+      } finally {
+        if (ativo) setCarregando(false);
+      }
     }
 
-    carregar();
+    void carregar();
+
+    return () => {
+      ativo = false;
+    };
   }, []);
 
   const salvarLead = useCallback(async (lead: Lead) => {
-    await supabase.from('leads').upsert(leadParaDB(lead));
+    const { error } = await supabase.from('leads').upsert(leadParaDB(lead));
+    if (error) throw error;
+
     setLeads((prev) => {
-      const existe = prev.find((l) => l.id === lead.id);
-      if (existe) return prev.map((l) => (l.id === lead.id ? lead : l));
-      return [lead, ...prev];
+      const existe = prev.some((item) => item.id === lead.id);
+      return existe
+        ? prev.map((item) => (item.id === lead.id ? lead : item))
+        : [lead, ...prev];
     });
   }, []);
 
   const atualizarLead = useCallback(async (lead: Lead) => {
-    await supabase.from('leads').update(leadParaDB(lead)).eq('id', lead.id);
-    setLeads((prev) => prev.map((l) => (l.id === lead.id ? lead : l)));
+    const { error } = await supabase
+      .from('leads')
+      .update(leadParaDB(lead))
+      .eq('id', lead.id);
+
+    if (error) throw error;
+    setLeads((prev) => prev.map((item) => (item.id === lead.id ? lead : item)));
   }, []);
 
   const deletarLead = useCallback(async (id: string) => {
-    await supabase.from('leads').delete().eq('id', id);
-    setLeads((prev) => prev.filter((l) => l.id !== id));
+    const { error } = await supabase.from('leads').delete().eq('id', id);
+    if (error) throw error;
+
+    setLeads((prev) => prev.filter((lead) => lead.id !== id));
+    setFollowUps((prev) => prev.filter((followUp) => followUp.leadId !== id));
+  }, []);
+
+  const salvarFollowUp = useCallback(async (followUp: FollowUp) => {
+    const { error } = await supabase
+      .from('lead_followups')
+      .insert(followUpParaDB(followUp));
+
+    if (error) throw error;
+    setFollowUps((prev) => [followUp, ...prev]);
   }, []);
 
   const salvarSemana = useCallback(async (semana: Semana) => {
-    await supabase.from('semanas').upsert(semanaParaDB(semana));
+    const { error } = await supabase.from('semanas').upsert(semanaParaDB(semana));
+    if (error) throw error;
+
     setSemanas((prev) => {
-      const existe = prev.find((s) => s.id === semana.id);
-      if (existe) return prev.map((s) => (s.id === semana.id ? semana : s));
-      return [...prev, semana];
+      const existe = prev.some((item) => item.id === semana.id);
+      return existe
+        ? prev.map((item) => (item.id === semana.id ? semana : item))
+        : [...prev, semana];
     });
   }, []);
 
   const atualizarSemana = useCallback(async (semana: Semana) => {
-    await supabase.from('semanas').update(semanaParaDB(semana)).eq('id', semana.id);
-    setSemanas((prev) => prev.map((s) => (s.id === semana.id ? semana : s)));
+    const { error } = await supabase
+      .from('semanas')
+      .update(semanaParaDB(semana))
+      .eq('id', semana.id);
+
+    if (error) throw error;
+    setSemanas((prev) =>
+      prev.map((item) => (item.id === semana.id ? semana : item))
+    );
   }, []);
 
   return {
     leads,
+    followUps,
     semanas,
     carregando,
+    erro,
     salvarLead,
     atualizarLead,
     deletarLead,
+    salvarFollowUp,
     salvarSemana,
     atualizarSemana,
   };

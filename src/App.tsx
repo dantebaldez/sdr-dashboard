@@ -19,8 +19,14 @@ import { filterLeadsBySemana } from './utils/filterLeadsBySemana';
 import { nowLocalISO } from './utils/dateTime';
 import { exportLeadsAsCsv } from './utils/exportCsv';
 import { normalizeTelefone, telefoneValido } from './utils/normalizeTelefone';
-import { statusPrecisaTipoContato } from './constants/leadOptions';
-import type { Lead, LeadStatus, Origem, TipoContato, TipoAtendimento, MotivoPerdas } from './types/lead';
+import type { FollowUp } from './types/followUp';
+import type {
+  Lead,
+  LeadStatus,
+  MotivoPerdas,
+  Origem,
+  TipoAtendimento,
+} from './types/lead';
 import type { Semana } from './types/semana';
 import type { KommoLeadImportado } from './types/kommo';
 import './App.css';
@@ -40,11 +46,31 @@ function criarSemanaInicial(): Semana {
 
 function loadTema(): 'claro' | 'escuro' {
   try {
-    const temaSalvo = localStorage.getItem(TEMA_KEY);
-    return temaSalvo === 'escuro' ? 'escuro' : 'claro';
+    return localStorage.getItem(TEMA_KEY) === 'escuro' ? 'escuro' : 'claro';
   } catch {
     return 'claro';
   }
+}
+
+function filtrarFollowUpsDaSemana(
+  followUps: FollowUp[],
+  semana: Semana
+): FollowUp[] {
+  const inicio = new Date(semana.inicio);
+  inicio.setHours(0, 0, 0, 0);
+
+  const fim = new Date(semana.fim ?? nowLocalISO());
+  fim.setHours(23, 59, 59, 999);
+
+  return followUps
+    .filter((followUp) => {
+      const criadoEm = new Date(followUp.criadoEm);
+      return criadoEm >= inicio && criadoEm <= fim;
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.criadoEm).getTime() - new Date(a.criadoEm).getTime()
+    );
 }
 
 function App() {
@@ -53,14 +79,18 @@ function App() {
   const [tema, setTema] = useState<'claro' | 'escuro'>(loadTema);
   const [semanaSelecionadaId, setSemanaSelecionadaId] = useState('');
   const [showReport, setShowReport] = useState(false);
+  const [erroOperacao, setErroOperacao] = useState<string | null>(null);
 
   const {
     leads,
+    followUps,
     semanas,
     carregando,
+    erro,
     salvarLead,
     atualizarLead,
     deletarLead,
+    salvarFollowUp,
     salvarSemana,
     atualizarSemana,
   } = useSupabaseData();
@@ -71,7 +101,9 @@ function App() {
       setVerificandoAuth(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, sessao) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, sessao) => {
       setSession(sessao);
     });
 
@@ -83,9 +115,12 @@ function App() {
     localStorage.setItem(TEMA_KEY, tema);
   }, [tema]);
 
-  const semanasOrdenadas = [...semanas].sort((a, b) => (a.inicio > b.inicio ? 1 : -1));
+  const semanasOrdenadas = [...semanas].sort((a, b) =>
+    a.inicio > b.inicio ? 1 : -1
+  );
   const semanaAtiva =
-    semanasOrdenadas.find((s) => s.fim === null) ?? semanasOrdenadas[semanasOrdenadas.length - 1];
+    semanasOrdenadas.find((semana) => semana.fim === null) ??
+    semanasOrdenadas[semanasOrdenadas.length - 1];
 
   useEffect(() => {
     if (semanaAtiva && !semanaSelecionadaId) {
@@ -94,15 +129,32 @@ function App() {
   }, [semanaAtiva, semanaSelecionadaId]);
 
   useEffect(() => {
-    if (!carregando && semanas.length === 0) {
-      const novaSemana = criarSemanaInicial();
-      void salvarSemana(novaSemana);
-      setSemanaSelecionadaId(novaSemana.id);
-    }
-  }, [carregando, semanas.length, salvarSemana]);
+    if (carregando || erro || semanas.length > 0) return;
+
+    const novaSemana = criarSemanaInicial();
+
+    void salvarSemana(novaSemana)
+      .then(() => setSemanaSelecionadaId(novaSemana.id))
+      .catch((error: unknown) => {
+        setErroOperacao(
+          error instanceof Error ? error.message : 'Não foi possível criar a semana.'
+        );
+      });
+  }, [carregando, erro, semanas.length, salvarSemana]);
 
   if (verificandoAuth) return null;
   if (!session) return <Login />;
+
+  if (erro || erroOperacao) {
+    return (
+      <div className="page">
+        <p className="field-error">
+          Erro ao carregar os dados: {erro ?? erroOperacao}
+        </p>
+      </div>
+    );
+  }
+
   if (carregando || !semanaAtiva || !semanaSelecionadaId) {
     return (
       <div className="page">
@@ -111,56 +163,125 @@ function App() {
     );
   }
 
-  const semanaSelecionada = semanas.find((s) => s.id === semanaSelecionadaId) ?? semanaAtiva;
+  const semanaSelecionada =
+    semanas.find((semana) => semana.id === semanaSelecionadaId) ?? semanaAtiva;
   const visualizandoSemanaAtual = semanaSelecionada.id === semanaAtiva.id;
   const leadsDaSemana = filterLeadsBySemana(leads, semanaSelecionada);
-  const leadsDaSemanaAtiva = filterLeadsBySemana(leads, semanaAtiva);
+  const followUpsDaSemana = filtrarFollowUpsDaSemana(
+    followUps,
+    semanaSelecionada
+  );
+
+  const leadsComFollowUpNaSemana = new Set(
+    followUpsDaSemana.map((followUp) => followUp.leadId)
+  );
+
+  const leadsComAtividadeNaSemana = new Map(
+    leads
+      .filter((lead) => leadsComFollowUpNaSemana.has(lead.id))
+      .map((lead) => [lead.id, lead])
+  );
+
+  const leadsVisiveis = [
+    ...leadsDaSemana,
+    ...[...leadsComAtividadeNaSemana.values()].filter(
+      (lead) => !leadsDaSemana.some((item) => item.id === lead.id)
+    ),
+  ];
+
+  const leadsNovosParaContagem = leadsDaSemana.filter(
+    (lead) => !leadsComFollowUpNaSemana.has(lead.id)
+  );
+
+  const contarFollowUps = (resultado: FollowUp['resultado']) =>
+    followUpsDaSemana.filter(
+      (followUp) => followUp.resultado === resultado
+    ).length;
+
+  const contarLeadsNovosPorStatus = (status: LeadStatus) =>
+    leadsNovosParaContagem.filter((lead) => lead.status === status).length;
+
+  const reunioesOnline =
+    leadsNovosParaContagem.filter(
+      (lead) =>
+        lead.status === 'Atendimento marcado' &&
+        lead.tipoAtendimento === 'Reunião online'
+    ).length +
+    followUpsDaSemana.filter(
+      (followUp) =>
+        followUp.resultado === 'Atendimento marcado' &&
+        followUp.tipoAtendimento === 'Reunião online'
+    ).length;
+
+  const visitasTecnicas =
+    leadsNovosParaContagem.filter(
+      (lead) =>
+        lead.status === 'Atendimento marcado' &&
+        lead.tipoAtendimento === 'Visita técnica'
+    ).length +
+    followUpsDaSemana.filter(
+      (followUp) =>
+        followUp.resultado === 'Atendimento marcado' &&
+        followUp.tipoAtendimento === 'Visita técnica'
+    ).length;
 
   async function handleAddLead(lead: Lead) {
     await salvarLead(lead);
     setSemanaSelecionadaId(semanaAtiva.id);
   }
 
+  async function handleAddFollowUp(followUp: FollowUp) {
+    const lead = leads.find((item) => item.id === followUp.leadId);
+    if (!lead) throw new Error('O lead selecionado não foi encontrado.');
+
+    await salvarFollowUp(followUp);
+    await atualizarLead({
+      ...lead,
+      status: followUp.resultado,
+      tipoAtendimento: followUp.tipoAtendimento,
+      motivoPerda: followUp.motivoPerda,
+    });
+  }
+
   async function handleStatusChange(id: string, status: LeadStatus) {
     const lead = leads.find((item) => item.id === id);
     if (!lead) return;
-    const precisaTipo = statusPrecisaTipoContato(status);
+
     await atualizarLead({
       ...lead,
       status,
-      tipoContato: precisaTipo ? lead.tipoContato : null,
+      tipoAtendimento:
+        status === 'Atendimento marcado' ? lead.tipoAtendimento : null,
+      motivoPerda: status === 'Perdido' ? lead.motivoPerda : null,
     });
   }
 
   async function handleOrigemChange(id: string, origem: Origem) {
     const lead = leads.find((item) => item.id === id);
-    if (!lead) return;
-    await atualizarLead({ ...lead, origem });
+    if (lead) await atualizarLead({ ...lead, origem });
   }
 
-  async function handleTipoContatoChange(id: string, tipoContato: TipoContato) {
+  async function handleTipoAtendimentoChange(
+    id: string,
+    tipoAtendimento: TipoAtendimento
+  ) {
     const lead = leads.find((item) => item.id === id);
-    if (!lead) return;
-    await atualizarLead({ ...lead, tipoContato });
+    if (lead) await atualizarLead({ ...lead, tipoAtendimento });
   }
 
-  async function handleTipoAtendimentoChange(id: string, tipoAtendimento: TipoAtendimento) {
+  async function handleMotivoPerdaChange(
+    id: string,
+    motivoPerda: MotivoPerdas | null
+  ) {
     const lead = leads.find((item) => item.id === id);
-    if (!lead) return;
-    await atualizarLead({ ...lead, tipoAtendimento });
+    if (lead) await atualizarLead({ ...lead, motivoPerda });
   }
 
-  async function handleMotivoPerdasChange(id: string, motivoPerda: MotivoPerdas) {
+  async function handlePrimeiroContatoChange(id: string, value: boolean) {
     const lead = leads.find((item) => item.id === id);
-    if (!lead) return;
-    await atualizarLead({ ...lead, motivoPerda });
-  }
-
-  async function handleCadenciaNoRespondidaChange(id: string, semCadencia: boolean) {
-    const lead = leads.find((item) => item.id === id);
-    if (!lead) return;
-
-    await atualizarLead({ ...lead, semCadencia });
+    if (lead) {
+      await atualizarLead({ ...lead, primeiroContatoSemResposta: value });
+    }
   }
 
   async function handleTelefoneChange(
@@ -172,17 +293,18 @@ function App() {
     }
 
     const telefoneNormalizado = normalizeTelefone(novoTelefone);
-
-    const duplicado = leadsDaSemanaAtiva.some(
-      (lead) => lead.id !== id && normalizeTelefone(lead.telefone) === telefoneNormalizado
+    const duplicado = leads.some(
+      (lead) =>
+        lead.id !== id &&
+        normalizeTelefone(lead.telefone) === telefoneNormalizado
     );
 
     if (duplicado) {
-      return { sucesso: false, erro: 'Esse número já está cadastrado nesta semana.' };
+      return { sucesso: false, erro: 'Esse número já está cadastrado.' };
     }
 
     const lead = leads.find((item) => item.id === id);
-    if (!lead) return { sucesso: false };
+    if (!lead) return { sucesso: false, erro: 'Lead não encontrado.' };
 
     await atualizarLead({ ...lead, telefone: telefoneNormalizado });
     return { sucesso: true };
@@ -194,8 +316,7 @@ function App() {
 
   async function handleNotaChange(id: string, nota: string) {
     const lead = leads.find((item) => item.id === id);
-    if (!lead) return;
-    await atualizarLead({ ...lead, nota });
+    if (lead) await atualizarLead({ ...lead, nota });
   }
 
   async function handleDefinirMetas(metas: {
@@ -211,17 +332,21 @@ function App() {
     importados: KommoLeadImportado[],
     mapaStatus: Record<string, LeadStatus>
   ) {
-    const existentes = new Set(leads.map((lead) => normalizeTelefone(lead.telefone)));
+    const existentes = new Set(
+      leads.map((lead) => normalizeTelefone(lead.telefone))
+    );
     const novos: Lead[] = [];
     let semTelefone = 0;
     let duplicados = 0;
 
     for (const item of importados) {
       const telefoneNormalizado = normalizeTelefone(item.telefone ?? '');
+
       if (!telefoneNormalizado) {
         semTelefone += 1;
         continue;
       }
+
       if (existentes.has(telefoneNormalizado)) {
         duplicados += 1;
         continue;
@@ -231,11 +356,10 @@ function App() {
         id: crypto.randomUUID(),
         telefone: telefoneNormalizado,
         origem: null,
-        status: mapaStatus[item.statusId] ?? 'Novo',
-        tipoContato: null,
+        status: mapaStatus[item.statusId] ?? 'Lead Novo',
         tipoAtendimento: null,
         motivoPerda: null,
-        semCadencia: false,
+        primeiroContatoSemResposta: false,
         nota: '',
         criadoEm: item.criadoEm,
       });
@@ -243,6 +367,7 @@ function App() {
     }
 
     for (const lead of novos) await salvarLead(lead);
+
     return { importados: novos.length, duplicados, semTelefone };
   }
 
@@ -267,6 +392,7 @@ function App() {
       metaReunioes: null,
       metaPropostas: null,
     };
+
     await salvarSemana(novaSemana);
     setSemanaSelecionadaId(novaSemana.id);
   }
@@ -282,11 +408,16 @@ function App() {
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
             <button
               className="btn-secondary"
-              onClick={() => setTema((atual) => (atual === 'claro' ? 'escuro' : 'claro'))}
+              onClick={() =>
+                setTema((atual) => (atual === 'claro' ? 'escuro' : 'claro'))
+              }
             >
               {tema === 'claro' ? '🌙 Modo escuro' : '☀️ Modo claro'}
             </button>
-            <button className="btn-secondary" onClick={() => void supabase.auth.signOut()}>
+            <button
+              className="btn-secondary"
+              onClick={() => void supabase.auth.signOut()}
+            >
               Sair
             </button>
           </div>
@@ -295,13 +426,13 @@ function App() {
 
       <GlobalSearch
         leads={leads}
+        followUps={followUps}
         semanaAtiva={semanaAtiva}
         onStatusChange={handleStatusChange}
         onOrigemChange={handleOrigemChange}
-        onTipoContatoChange={handleTipoContatoChange}
         onTipoAtendimentoChange={handleTipoAtendimentoChange}
-        onMotivoPerdasChange={handleMotivoPerdasChange}
-        onCadenciaNoRespondidaChange={handleCadenciaNoRespondidaChange}
+        onMotivoPerdaChange={handleMotivoPerdaChange}
+        onPrimeiroContatoSemRespostaChange={handlePrimeiroContatoChange}
         onTelefoneChange={handleTelefoneChange}
         onDeleteLead={handleDeleteLead}
         onNotaChange={handleNotaChange}
@@ -315,11 +446,17 @@ function App() {
         />
 
         {visualizandoSemanaAtual && (
-          <WeekFilter startDate={semanaAtiva.inicio.slice(0, 10)} onChange={handleInicioChange} />
+          <WeekFilter
+            startDate={semanaAtiva.inicio.slice(0, 10)}
+            onChange={handleInicioChange}
+          />
         )}
 
         {visualizandoSemanaAtual && (
-          <button className="btn-secondary" onClick={() => void handleEncerrarSemana()}>
+          <button
+            className="btn-secondary"
+            onClick={() => void handleEncerrarSemana()}
+          >
             Encerrar semana
           </button>
         )}
@@ -328,7 +465,10 @@ function App() {
           Gerar relatório
         </button>
 
-        <button className="btn-secondary" onClick={() => exportLeadsAsCsv(leads)}>
+        <button
+          className="btn-secondary"
+          onClick={() => exportLeadsAsCsv(leads)}
+        >
           Exportar CSV
         </button>
       </section>
@@ -341,34 +481,94 @@ function App() {
 
       {showReport && (
         <ReportView
-          leads={leadsDaSemana}
+          leads={leads}
+          followUps={followUps}
           semana={semanaSelecionada}
           onClose={() => setShowReport(false)}
         />
       )}
+
+      <section className="panel">
+        <h2>Resumo da semana</h2>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+            gap: '1rem',
+          }}
+        >
+          <div>
+            <strong>Leads novos</strong>
+            <p>{leadsDaSemana.length}</p>
+          </div>
+          <div>
+            <strong>Reuniões online</strong>
+            <p>{reunioesOnline}</p>
+          </div>
+          <div>
+            <strong>Visitas técnicas</strong>
+            <p>{visitasTecnicas}</p>
+          </div>
+          <div>
+            <strong>Propostas</strong>
+            <p>
+              {contarLeadsNovosPorStatus('Proposta enviada por WhatsApp') +
+                contarFollowUps('Proposta enviada por WhatsApp')}
+            </p>
+          </div>
+          <div>
+            <strong>Perdidos</strong>
+            <p>
+              {contarLeadsNovosPorStatus('Perdido') +
+                contarFollowUps('Perdido')}
+            </p>
+          </div>
+          <div>
+            <strong>Sem resposta no primeiro contato</strong>
+            <p>
+              {
+                leadsDaSemana.filter(
+                  (lead) => lead.primeiroContatoSemResposta
+                ).length
+              }
+            </p>
+          </div>
+          <div>
+            <strong>Follow-ups registrados</strong>
+            <p>{followUpsDaSemana.length}</p>
+          </div>
+        </div>
+      </section>
 
       <div className="dashboard-layout">
         <div className="dashboard-main">
           <div className={`main-grid ${visualizandoSemanaAtual ? '' : 'single-column'}`}>
             {visualizandoSemanaAtual && (
               <section className="panel form-panel">
-                <h2>Novo lead</h2>
-                <LeadForm existingLeads={leadsDaSemanaAtiva} onAddLead={handleAddLead} />
+                <h2>Cadastro comercial</h2>
+                <LeadForm
+                  existingLeads={leads}
+                  onAddLead={handleAddLead}
+                  onAddFollowUp={handleAddFollowUp}
+                />
               </section>
             )}
+
             <section className="panel table-panel">
-              <h2>Leads da semana</h2>
+              <h2>Leads e atividades da semana</h2>
               <LeadList
-                leads={leadsDaSemana}
+                leads={leadsVisiveis}
+                followUps={followUps}
                 onStatusChange={visualizandoSemanaAtual ? handleStatusChange : undefined}
                 onOrigemChange={visualizandoSemanaAtual ? handleOrigemChange : undefined}
-                onTipoContatoChange={visualizandoSemanaAtual ? handleTipoContatoChange : undefined}
                 onTipoAtendimentoChange={
                   visualizandoSemanaAtual ? handleTipoAtendimentoChange : undefined
                 }
-                onMotivoPerdasChange={visualizandoSemanaAtual ? handleMotivoPerdasChange : undefined}
-                onCadenciaNoRespondidaChange={
-                  visualizandoSemanaAtual ? handleCadenciaNoRespondidaChange : undefined
+                onMotivoPerdaChange={
+                  visualizandoSemanaAtual ? handleMotivoPerdaChange : undefined
+                }
+                onPrimeiroContatoSemRespostaChange={
+                  visualizandoSemanaAtual ? handlePrimeiroContatoChange : undefined
                 }
                 onTelefoneChange={visualizandoSemanaAtual ? handleTelefoneChange : undefined}
                 onDeleteLead={visualizandoSemanaAtual ? handleDeleteLead : undefined}
@@ -377,16 +577,24 @@ function App() {
             </section>
           </div>
 
-          <WeeklyGoals
-            semana={semanaSelecionada}
-            leads={leadsDaSemana}
-            editavel={visualizandoSemanaAtual}
-            onDefinirMetas={handleDefinirMetas}
-          />
+         <WeeklyGoals
+						semana={semanaSelecionada}
+						leads={leadsDaSemana}
+						followUps={followUpsDaSemana}
+						editavel={visualizandoSemanaAtual}
+						onDefinirMetas={handleDefinirMetas}
+					/>
 
           <section className="stats-row">
-            <OriginSummary leads={leadsDaSemana} />
-            <ConversionRate leads={leadsDaSemana} />
+            <OriginSummary
+							leads={leadsDaSemana}
+							followUps={followUpsDaSemana}
+							allLeads={leads}
+						/>
+            <ConversionRate
+							leads={leadsDaSemana}
+							followUps={followUpsDaSemana}
+						/>
           </section>
 
           <section className="panel">
@@ -394,11 +602,19 @@ function App() {
             <WeeksComparison leads={leads} semanas={semanas} />
           </section>
 
-          {visualizandoSemanaAtual && <KommoPanel onImportLeads={handleImportKommoLeads} />}
+          {visualizandoSemanaAtual && (
+            <KommoPanel onImportLeads={handleImportKommoLeads} />
+          )}
         </div>
       </div>
 
-      {showReport && <ChartsSection leads={leadsDaSemana} semana={semanaSelecionada} />}
+      {showReport && (
+        <ChartsSection
+					leads={leadsDaSemana}
+					followUps={followUpsDaSemana}
+					semana={semanaSelecionada}
+				/>
+      )}
     </div>
   );
 }

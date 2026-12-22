@@ -1,20 +1,34 @@
 import { useState } from 'react';
 import {
-  ORIGENS, STATUSES, TIPOS_CONTATO, TIPOS_ATENDIMENTO, MOTIVOS_PERDA,
-  statusPrecisaTipoContato, statusPrecisaTipoAtendimento, statusPrecisaMotivoPerdas,
+  MOTIVOS_PERDA,
+  ORIGENS,
+  STATUSES,
+  TIPOS_ATENDIMENTO,
+  statusPrecisaMotivoPerdas,
+  statusPrecisaTipoAtendimento,
 } from '../constants/leadOptions';
 import { formatTelefone, normalizeTelefone, soDigitos } from '../utils/normalizeTelefone';
-import type { Lead, LeadStatus, Origem, TipoContato, TipoAtendimento, MotivoPerdas } from '../types/lead';
+import type { FollowUp } from '../types/followUp';
+import type {
+  Lead,
+  LeadStatus,
+  MotivoPerdas,
+  Origem,
+  TipoAtendimento,
+} from '../types/lead';
 
 interface LeadListProps {
   leads: Lead[];
+  followUps?: FollowUp[];
   onStatusChange?: (id: string, status: LeadStatus) => void;
   onOrigemChange?: (id: string, origem: Origem) => void;
-  onTipoContatoChange?: (id: string, tipoContato: TipoContato) => void;
-  onTipoAtendimentoChange?: (id: string, tipoAtendimento: TipoAtendimento) => void;
-  onMotivoPerdasChange?: (id: string, motivo: MotivoPerdas) => void;
-  onCadenciaNoRespondidaChange?: (id: string, semCadencia: boolean) => void;
-  onTelefoneChange?: (id: string, telefone: string) => { sucesso: boolean; erro?: string } | Promise<{ sucesso: boolean; erro?: string }>;
+  onTipoAtendimentoChange?: (id: string, tipo: TipoAtendimento) => void;
+  onMotivoPerdaChange?: (id: string, motivo: MotivoPerdas | null) => void;
+  onPrimeiroContatoSemRespostaChange?: (id: string, value: boolean) => void;
+  onTelefoneChange?: (
+    id: string,
+    telefone: string
+  ) => { sucesso: boolean; erro?: string } | Promise<{ sucesso: boolean; erro?: string }>;
   onDeleteLead?: (id: string) => void;
   onNotaChange?: (id: string, nota: string) => void;
   isLeadEditavel?: (lead: Lead) => boolean;
@@ -22,25 +36,46 @@ interface LeadListProps {
 
 function IconeLapis() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M4 20h4l10.5-10.5a2.121 2.121 0 0 0-3-3L5 17v3Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M4 20h4l10.5-10.5a2.121 2.121 0 0 0-3-3L5 17v3Z"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
 
 function IconeLixeira() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
 
 function IconeNota() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-      <path d="M9 10h6M9 14h6M9 18h3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M6 4h9l3 3v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9 10h6M9 14h6M9 18h3"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -51,12 +86,12 @@ async function copiarTelefone(telefone: string) {
 
 export function LeadList({
   leads,
+  followUps = [],
   onStatusChange,
   onOrigemChange,
-  onTipoContatoChange,
   onTipoAtendimentoChange,
-  onMotivoPerdasChange,
-  onCadenciaNoRespondidaChange,
+  onMotivoPerdaChange,
+  onPrimeiroContatoSemRespostaChange,
   onTelefoneChange,
   onDeleteLead,
   onNotaChange,
@@ -74,9 +109,11 @@ export function LeadList({
 
   function handleExcluir(lead: Lead) {
     if (!onDeleteLead) return;
+
     const confirmou = window.confirm(
       `Excluir o lead ${formatTelefone(lead.telefone)}? Essa ação não pode ser desfeita.`
     );
+
     if (confirmou) onDeleteLead(lead.id);
   }
 
@@ -93,11 +130,14 @@ export function LeadList({
 
   async function salvarEdicao(id: string) {
     if (!onTelefoneChange) return;
+
     const resultado = await Promise.resolve(onTelefoneChange(id, valorEdicao.trim()));
+
     if (!resultado.sucesso) {
       setErroEdicao(resultado.erro ?? 'Não foi possível salvar.');
       return;
     }
+
     setEditandoId(null);
     setErroEdicao('');
   }
@@ -132,7 +172,6 @@ export function LeadList({
         <div role="rowgroup">
           {leads.map((lead) => {
             const telefoneFormatado = formatTelefone(lead.telefone);
-            const precisaTipo = statusPrecisaTipoContato(lead.status);
             const precisaTipoAtendimento = statusPrecisaTipoAtendimento(lead.status);
             const precisaMotivo = statusPrecisaMotivoPerdas(lead.status);
             const estaEditando = editandoId === lead.id;
@@ -140,6 +179,12 @@ export function LeadList({
             const temColunaAcoes = temAlgumaColunaAcoes && editavel;
             const temNota = Boolean(lead.nota);
             const editandoNota = notaEditandoId === lead.id;
+            const historico = followUps
+              .filter((followUp) => followUp.leadId === lead.id)
+              .sort(
+                (a, b) =>
+                  new Date(b.criadoEm).getTime() - new Date(a.criadoEm).getTime()
+              );
 
             return (
               <div key={lead.id}>
@@ -152,7 +197,9 @@ export function LeadList({
                           inputMode="numeric"
                           autoComplete="off"
                           value={valorEdicao}
-                          onChange={(e) => setValorEdicao(soDigitos(e.target.value))}
+                          onChange={(event) =>
+                            setValorEdicao(soDigitos(event.target.value))
+                          }
                           aria-label={`Editar telefone de ${telefoneFormatado}`}
                           autoFocus
                         />
@@ -162,7 +209,9 @@ export function LeadList({
                       <button
                         type="button"
                         className="telefone-link"
-                        onClick={() => copiarTelefone(normalizeTelefone(lead.telefone))}
+                        onClick={() =>
+                          copiarTelefone(normalizeTelefone(lead.telefone))
+                        }
                         title="Copiar número"
                       >
                         {telefoneFormatado}
@@ -174,7 +223,9 @@ export function LeadList({
                     {onOrigemChange && editavel ? (
                       <select
                         value={lead.origem ?? ''}
-                        onChange={(e) => onOrigemChange(lead.id, e.target.value as Origem)}
+                        onChange={(event) =>
+                          onOrigemChange(lead.id, event.target.value as Origem)
+                        }
                         aria-label={`Origem do lead ${telefoneFormatado}`}
                         className={lead.origem ? undefined : 'select-pendente'}
                       >
@@ -192,7 +243,9 @@ export function LeadList({
                     {onStatusChange && editavel ? (
                       <select
                         value={lead.status}
-                        onChange={(e) => onStatusChange(lead.id, e.target.value as LeadStatus)}
+                        onChange={(event) =>
+                          onStatusChange(lead.id, event.target.value as LeadStatus)
+                        }
                         aria-label={`Status do lead ${telefoneFormatado}`}
                       >
                         {STATUSES.map((status) => (
@@ -206,50 +259,37 @@ export function LeadList({
 
                   <div role="cell" className="lead-cell-detalhes">
                     <div className="detalhes-stack">
-                      {precisaTipo && (
-                        onTipoContatoChange && editavel ? (
-                          <select
-                            value={lead.tipoContato ?? ''}
-                            onChange={(e) => onTipoContatoChange(lead.id, e.target.value as TipoContato)}
-                            aria-label={`Tipo de contato do lead ${telefoneFormatado}`}
-                            className={lead.tipoContato ? undefined : 'select-pendente'}
-                          >
-                            <option value="" disabled>Tipo</option>
-                            {TIPOS_CONTATO.map((tipo) => (
-                              <option key={tipo} value={tipo}>{tipo}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          lead.tipoContato ? <span className="detalhe-tag">{lead.tipoContato}</span> : null
-                        )
-                      )}
-
-                      {lead.tipoContato === 'Follow-up' && (
-                        onCadenciaNoRespondidaChange && editavel ? (
-                          <label className="checkbox-label">
-                            <input
-                              type="checkbox"
-                              checked={lead.semCadencia}
-                              onChange={(event) =>
-                                onCadenciaNoRespondidaChange(lead.id, event.target.checked)
-                              }
-                            />
-                            Não respondeu à cadência
-                          </label>
-                        ) : (
-                          lead.semCadencia ? (
-                            <span className="detalhe-tag">Não respondeu à cadência</span>
-                          ) : null
-                        )
+                      {lead.status === 'Lead Novo' && (
+                        <label className="checkbox-label">
+                          <input
+                            type="checkbox"
+                            checked={lead.primeiroContatoSemResposta}
+                            disabled={!editavel || !onPrimeiroContatoSemRespostaChange}
+                            onChange={(event) =>
+                              onPrimeiroContatoSemRespostaChange?.(
+                                lead.id,
+                                event.target.checked
+                              )
+                            }
+                          />
+                          Sem resposta / não atendido
+                        </label>
                       )}
 
                       {precisaTipoAtendimento && (
                         onTipoAtendimentoChange && editavel ? (
                           <select
                             value={lead.tipoAtendimento ?? ''}
-                            onChange={(e) => onTipoAtendimentoChange(lead.id, e.target.value as TipoAtendimento)}
+                            onChange={(event) =>
+                              onTipoAtendimentoChange(
+                                lead.id,
+                                event.target.value as TipoAtendimento
+                              )
+                            }
                             aria-label={`Tipo de atendimento do lead ${telefoneFormatado}`}
-                            className={lead.tipoAtendimento ? undefined : 'select-pendente'}
+                            className={
+                              lead.tipoAtendimento ? undefined : 'select-pendente'
+                            }
                           >
                             <option value="" disabled>Tipo de atendimento</option>
                             {TIPOS_ATENDIMENTO.map((tipo) => (
@@ -257,29 +297,55 @@ export function LeadList({
                             ))}
                           </select>
                         ) : (
-                          lead.tipoAtendimento ? <span className="detalhe-tag">{lead.tipoAtendimento}</span> : null
+                          lead.tipoAtendimento && (
+                            <span className="detalhe-tag">{lead.tipoAtendimento}</span>
+                          )
                         )
                       )}
 
                       {precisaMotivo && (
-                        onMotivoPerdasChange && editavel ? (
+                        onMotivoPerdaChange && editavel ? (
                           <select
                             value={lead.motivoPerda ?? ''}
-                            onChange={(e) => onMotivoPerdasChange(lead.id, e.target.value as MotivoPerdas)}
+                            onChange={(event) =>
+                              onMotivoPerdaChange(
+                                lead.id,
+                                (event.target.value || null) as MotivoPerdas | null
+                              )
+                            }
                             aria-label={`Motivo de perda do lead ${telefoneFormatado}`}
-                            className={lead.motivoPerda ? undefined : 'select-pendente'}
                           >
-                            <option value="" disabled>Motivo de perda</option>
-                            {MOTIVOS_PERDA.map((m) => (
-                              <option key={m} value={m}>{m}</option>
+                            <option value="">Motivo de perda (opcional)</option>
+                            {MOTIVOS_PERDA.map((motivo) => (
+                              <option key={motivo} value={motivo}>{motivo}</option>
                             ))}
                           </select>
                         ) : (
-                          lead.motivoPerda ? <span className="detalhe-tag">{lead.motivoPerda}</span> : null
+                          lead.motivoPerda && (
+                            <span className="detalhe-tag">{lead.motivoPerda}</span>
+                          )
                         )
                       )}
 
-                      {!precisaTipo && !precisaTipoAtendimento && !precisaMotivo && !lead.semCadencia && '—'}
+                      {historico.map((followUp) => (
+                        <span className="detalhe-tag" key={followUp.id}>
+                          {new Date(followUp.criadoEm).toLocaleDateString('pt-BR')}
+                          {' — '}
+                          {followUp.resultado}
+                          {followUp.tipoAtendimento
+                            ? `: ${followUp.tipoAtendimento}`
+                            : ''}
+                          {followUp.motivoPerda
+                            ? ` — ${followUp.motivoPerda}`
+                            : ''}
+                        </span>
+                      ))}
+
+                      {!precisaTipoAtendimento &&
+                        !precisaMotivo &&
+                        lead.status !== 'Lead Novo' &&
+                        historico.length === 0 &&
+                        '—'}
                     </div>
                   </div>
 
@@ -289,7 +355,11 @@ export function LeadList({
                         <button
                           type="button"
                           className={`icon-btn ${temNota ? 'icon-btn-active' : ''}`}
-                          onClick={() => (editandoNota ? cancelarEdicaoNota() : iniciarEdicaoNota(lead))}
+                          onClick={() =>
+                            editandoNota
+                              ? cancelarEdicaoNota()
+                              : iniciarEdicaoNota(lead)
+                          }
                           aria-label={`Nota do lead ${telefoneFormatado}`}
                           title={temNota ? 'Ver/editar nota' : 'Adicionar nota'}
                         >
@@ -300,10 +370,18 @@ export function LeadList({
                       {temColunaAcoes && !editandoNota && (
                         estaEditando ? (
                           <>
-                            <button type="button" className="btn-secondary btn-compact" onClick={() => salvarEdicao(lead.id)}>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-compact"
+                              onClick={() => void salvarEdicao(lead.id)}
+                            >
                               Salvar
                             </button>
-                            <button type="button" className="btn-secondary btn-compact" onClick={cancelarEdicao}>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-compact"
+                              onClick={cancelarEdicao}
+                            >
                               Cancelar
                             </button>
                           </>
@@ -346,15 +424,23 @@ export function LeadList({
                         id={`nota-${lead.id}`}
                         type="text"
                         value={valorNota}
-                        onChange={(e) => setValorNota(e.target.value)}
+                        onChange={(event) => setValorNota(event.target.value)}
                         placeholder="Ex: prefere contato à tarde"
                         autoFocus
                       />
                       <div className="lead-note-editor-actions">
-                        <button type="button" className="btn-secondary btn-compact" onClick={cancelarEdicaoNota}>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-compact"
+                          onClick={cancelarEdicaoNota}
+                        >
                           Cancelar
                         </button>
-                        <button type="button" className="btn-primary btn-compact" onClick={() => salvarNota(lead.id)}>
+                        <button
+                          type="button"
+                          className="btn-primary btn-compact"
+                          onClick={() => salvarNota(lead.id)}
+                        >
                           Salvar
                         </button>
                       </div>
